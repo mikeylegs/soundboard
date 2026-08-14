@@ -2,7 +2,7 @@
   "version": 1,
   "layout": 12,
   "overlap": false,
-  "volume": 0.9,
+  "volume": 1,
   "buttons": [
     {
       "label": "Golden Goal",
@@ -20,9 +20,9 @@
       "file": "clips/bt02.wav"
     },
     {
-      "label": "",
+      "label": "derka derka",
       "color": "#2ecc71",
-      "file": null
+      "file": "clips/bt03.mp3"
     },
     {
       "label": "",
