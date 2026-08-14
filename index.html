@@ -1,0 +1,311 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<title>Soundboard</title>
+<meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate">
+<meta http-equiv="Pragma" content="no-cache">
+<meta http-equiv="Expires" content="0">
+<style>
+  :root{ --bg:#0d0f14; --panel:#161a22; --line:#2a303c; --txt:#e8ecf4; --accent:#4f8cff; }
+  *{ box-sizing:border-box; -webkit-tap-highlight-color:transparent; }
+  html,body{ margin:0; height:100%; background:var(--bg); color:var(--txt);
+    font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;
+    -webkit-user-select:none; user-select:none; overflow:hidden; }
+  #app{ display:flex; flex-direction:column; height:100%; padding:10px; gap:10px; }
+
+  #bar{ display:flex; flex-wrap:wrap; align-items:center; gap:8px; background:var(--panel);
+    border:1px solid var(--line); border-radius:14px; padding:8px 10px; }
+  #bar button{ font-size:15px; font-weight:600; color:var(--txt);
+    background:#212734; border:1px solid var(--line); border-radius:10px;
+    padding:10px 14px; min-height:44px; touch-action:manipulation; }
+  #bar button:active{ filter:brightness(1.3); }
+  #bar button.on{ background:var(--accent); border-color:var(--accent); color:#fff; }
+  #stopAll{ background:#c0392b; border-color:#c0392b; color:#fff; margin-left:auto; }
+  .volwrap{ display:flex; align-items:center; gap:8px; min-width:170px; flex:1 1 170px; }
+  .volwrap input{ flex:1; height:36px; }
+  .lbltxt{ font-size:13px; opacity:.7; }
+  body:not(.edit) .editonly{ display:none; }
+
+  #grid{ flex:1; display:grid; gap:10px; grid-template-columns:repeat(3,1fr);
+    grid-auto-rows:1fr; min-height:0; }
+  body.cols4 #grid{ grid-template-columns:repeat(4,1fr); }
+  .cell{ position:relative; display:flex; flex-direction:column; border-radius:16px;
+    border:2px solid rgba(255,255,255,.18); overflow:hidden; min-height:0;
+    touch-action:manipulation; transition:transform .05s; }
+  .cell:active{ transform:scale(.97); }
+  .cell.hidden{ display:none; }
+
+  .lbl{ display:block; width:100%; text-align:center; font-weight:800; color:inherit;
+    background:transparent; border:none; outline:none; padding:6px 4px 2px;
+    white-space:nowrap; text-shadow:0 1px 2px rgba(0,0,0,.45); font-size:20px; }
+  .lbl:read-only{ pointer-events:none; }
+  .pad{ flex:1; display:flex; align-items:center; justify-content:center;
+    font-size:30px; opacity:.55; min-height:0; }
+  .pad.has{ opacity:.85; }
+
+  .ed{ display:none; gap:6px; padding:6px; background:rgba(0,0,0,.28); align-items:center; }
+  body.edit .ed{ display:flex; }
+  .ed input[type=color]{ width:44px; height:40px; border:none; border-radius:8px; padding:0; background:none; }
+  .ed .load{ flex:1; text-align:center; font-size:14px; font-weight:700;
+    background:#0009; border:1px solid #fff5; border-radius:8px; padding:11px 4px; color:#fff; }
+  .ed .clr{ font-size:14px; font-weight:700; background:#0009; border:1px solid #fff5;
+    border-radius:8px; padding:11px 10px; color:#fff; }
+  body:not(.edit) .lbl{ pointer-events:none; }
+  .tag{ position:absolute; top:6px; right:8px; font-size:11px; font-weight:700; opacity:.6; display:none; }
+  body.edit .tag{ display:block; }
+</style>
+</head>
+<body>
+<div id="app">
+  <div id="bar">
+    <button id="mode">▶ Play</button>
+    <button id="layout">Grid: 12</button>
+    <button id="overlap" class="on">Overlap</button>
+    <button id="publish" class="editonly">⬇︎ Publish</button>
+    <button id="reset" class="editonly">↺ Reset</button>
+    <div class="volwrap"><span class="lbltxt">Vol</span><input id="vol" type="range" min="0" max="100" value="90"></div>
+    <button id="stopAll">■ STOP ALL</button>
+  </div>
+  <div id="grid"></div>
+</div>
+
+<script>
+"use strict";
+
+/* ---------- IndexedDB ---------- */
+const DBN="soundboard", DBV=1;
+let db;
+const openDB=()=>new Promise((res,rej)=>{
+  const r=indexedDB.open(DBN,DBV);
+  r.onupgradeneeded=e=>{const d=e.target.result;
+    if(!d.objectStoreNames.contains("clips")) d.createObjectStore("clips");
+    if(!d.objectStoreNames.contains("state")) d.createObjectStore("state");};
+  r.onsuccess=e=>res(e.target.result); r.onerror=e=>rej(e.target.error);
+});
+const idb=(store,mode,fn)=>new Promise((res,rej)=>{
+  const t=db.transaction(store,mode), s=t.objectStore(store); let out; fn(s,v=>out=v);
+  t.oncomplete=()=>res(out); t.onerror=()=>rej(t.error);
+});
+const getClip=i=>idb("clips","readonly",(s,set)=>{const r=s.get(i);r.onsuccess=()=>set(r.result);});
+const putClip=(i,b)=>idb("clips","readwrite",s=>s.put(b,i));
+const delClip=i=>idb("clips","readwrite",s=>s.delete(i));
+const getState=()=>idb("state","readonly",(s,set)=>{const r=s.get("board");r.onsuccess=()=>set(r.result);});
+const putState=v=>idb("state","readwrite",s=>s.put(v,"board"));
+
+/* ---------- State ---------- */
+const DEF_COLORS=["#e74c3c","#e67e22","#f1c40f","#2ecc71","#1abc9c","#3498db",
+  "#9b59b6","#e84393","#d35400","#16a085","#2980b9","#8e44ad",
+  "#c0392b","#27ae60","#f39c12","#7f8c8d"];
+let state, source="local", publishedManifest=null;
+function defaultState(){
+  return { layout:12, overlap:true, volume:0.9,
+    buttons: DEF_COLORS.map(c=>({label:"", color:c, name:""})) };
+}
+function fromManifest(m){
+  const buttons=[];
+  for(let i=0;i<16;i++){ const b=(m.buttons&&m.buttons[i])||{};
+    buttons.push({label:b.label||"",color:b.color||DEF_COLORS[i],name:b.file?b.file.split("/").pop():""}); }
+  return { layout:m.layout||12, overlap:m.overlap!==false,
+    volume:typeof m.volume==="number"?m.volume:0.9, buttons };
+}
+let saveTimer;
+function save(){ if(source!=="local") return; clearTimeout(saveTimer); saveTimer=setTimeout(()=>putState(state),120); }
+
+/* ---------- Web Audio ---------- */
+const AC=window.AudioContext||window.webkitAudioContext;
+let actx, master;
+const buffers={};
+const rawBlobs={};
+const active=new Set();
+function initAudio(){ if(actx) return; actx=new AC(); master=actx.createGain();
+  master.gain.value=state.volume; master.connect(actx.destination); }
+function resumeAudio(){ if(actx&&actx.state!=="running") actx.resume(); }
+function decode(ab){ return new Promise((res,rej)=>{ const p=actx.decodeAudioData(ab,res,rej); if(p&&p.then) p.then(res,rej); }); }
+function stopAll(){ active.forEach(s=>{try{s.stop();}catch(e){}}); active.clear(); }
+function play(i){
+  const buf=buffers[i]; if(!buf) return; resumeAudio();
+  if(!state.overlap) stopAll();
+  const src=actx.createBufferSource(); src.buffer=buf; src.connect(master);
+  src.onended=()=>active.delete(src); active.add(src);
+  try{ src.start(0); }catch(e){}
+}
+
+/* ---------- Label auto-fit ---------- */
+function fitLabel(inp){
+  if(!inp.clientWidth) return;
+  let fs=20; inp.style.fontSize=fs+"px";
+  while(inp.scrollWidth>inp.clientWidth && fs>10){ fs--; inp.style.fontSize=fs+"px"; }
+}
+function fitAll(){ requestAnimationFrame(()=>{
+  grid.querySelectorAll(".cell:not(.hidden) .lbl").forEach(fitLabel); }); }
+
+/* ---------- Rendering ---------- */
+const grid=document.getElementById("grid");
+function textColor(hex){
+  const r=parseInt(hex.substr(1,2),16),g=parseInt(hex.substr(3,2),16),b=parseInt(hex.substr(5,2),16);
+  return (0.299*r+0.587*g+0.114*b)>150 ? "#111" : "#fff";
+}
+function applyColor(cell,i){ const c=state.buttons[i].color; cell.style.background=c; cell.style.color=textColor(c); }
+function refreshPad(cell,i){
+  const pad=cell.querySelector(".pad");
+  if(buffers[i]){ pad.textContent="▶"; pad.classList.add("has"); }
+  else{ pad.textContent=document.body.classList.contains("edit")?"＋":""; pad.classList.remove("has"); }
+}
+function refreshAllPads(){ grid.querySelectorAll(".cell").forEach(c=>refreshPad(c,+c.dataset.i)); }
+function buildGrid(){
+  grid.innerHTML="";
+  for(let i=0;i<16;i++){
+    const b=state.buttons[i];
+    const cell=document.createElement("div");
+    cell.className="cell"; cell.dataset.i=i;
+    cell.innerHTML=
+      `<span class="tag">#${i+1}</span>`+
+      `<input class="lbl" placeholder="Label" maxlength="28">`+
+      `<div class="pad"></div>`+
+      `<div class="ed">`+
+        `<input type="color" class="col">`+
+        `<label class="load">Load<input type="file" hidden></label>`+
+        `<button class="clr">Clear</button>`+
+      `</div>`;
+    const lbl=cell.querySelector(".lbl");
+    const col=cell.querySelector(".col");
+    const file=cell.querySelector(".load input");
+    const clr=cell.querySelector(".clr");
+    lbl.value=b.label; col.value=b.color; applyColor(cell,i); refreshPad(cell,i);
+
+    cell.addEventListener("click",e=>{
+      if(e.target.closest(".ed")) return;
+      if(document.body.classList.contains("edit") && e.target.classList.contains("lbl")) return;
+      play(i);
+    });
+    lbl.addEventListener("input",()=>{ state.buttons[i].label=lbl.value; fitLabel(lbl); save(); });
+    col.addEventListener("input",()=>{ state.buttons[i].color=col.value; applyColor(cell,i); save(); });
+    file.addEventListener("change",async()=>{
+      const f=file.files[0]; if(!f) return; initAudio();
+      try{
+        buffers[i]=await decode(await f.arrayBuffer());
+        await putClip(i,f); rawBlobs[i]=f;
+        if(!state.buttons[i].label){ state.buttons[i].label=f.name.replace(/\.[^.]+$/,"").slice(0,28); lbl.value=state.buttons[i].label; fitLabel(lbl); }
+        state.buttons[i].name=f.name; save(); refreshPad(cell,i);
+      }catch(err){ alert("Couldn't load that file — Safari can't decode this format. Try MP3, M4A, or WAV."); }
+      file.value="";
+    });
+    clr.addEventListener("click",async()=>{
+      delete buffers[i]; delete rawBlobs[i]; await delClip(i); state.buttons[i].name=""; save(); refreshPad(cell,i);
+    });
+    grid.appendChild(cell);
+  }
+  applyLayout();
+}
+function applyLayout(){
+  document.body.classList.toggle("cols4", state.layout===16);
+  grid.querySelectorAll(".cell").forEach(c=>c.classList.toggle("hidden",(+c.dataset.i)>=state.layout));
+  grid.querySelectorAll(".lbl").forEach(l=>l.readOnly=!document.body.classList.contains("edit"));
+  fitAll();
+}
+
+/* ---------- ZIP (store-only) ---------- */
+const crcTable=(()=>{const t=[];for(let n=0;n<256;n++){let c=n;for(let k=0;k<8;k++)c=c&1?(0xEDB88320^(c>>>1)):(c>>>1);t[n]=c>>>0;}return t;})();
+function crc32(u8){let c=0xFFFFFFFF;for(let i=0;i<u8.length;i++)c=crcTable[(c^u8[i])&0xFF]^(c>>>8);return (c^0xFFFFFFFF)>>>0;}
+function makeZip(files){
+  const enc=new TextEncoder(); const parts=[]; const central=[]; let off=0;
+  for(const f of files){
+    const nb=enc.encode(f.path), crc=crc32(f.data), sz=f.data.length;
+    const lh=new Uint8Array(30+nb.length), dv=new DataView(lh.buffer);
+    dv.setUint32(0,0x04034b50,true); dv.setUint16(4,20,true); dv.setUint16(8,0,true);
+    dv.setUint32(14,crc,true); dv.setUint32(18,sz,true); dv.setUint32(22,sz,true);
+    dv.setUint16(26,nb.length,true); lh.set(nb,30);
+    parts.push(lh,f.data); central.push({nb,crc,sz,off}); off+=lh.length+sz;
+  }
+  const cdStart=off; const cd=[];
+  for(const c of central){
+    const ch=new Uint8Array(46+c.nb.length), dv=new DataView(ch.buffer);
+    dv.setUint32(0,0x02014b50,true); dv.setUint16(4,20,true); dv.setUint16(6,20,true);
+    dv.setUint32(16,c.crc,true); dv.setUint32(20,c.sz,true); dv.setUint32(24,c.sz,true);
+    dv.setUint16(28,c.nb.length,true); dv.setUint32(42,c.off,true); ch.set(c.nb,46);
+    cd.push(ch); off+=ch.length;
+  }
+  const eo=new Uint8Array(22), dv=new DataView(eo.buffer);
+  dv.setUint32(0,0x06054b50,true); dv.setUint16(8,central.length,true); dv.setUint16(10,central.length,true);
+  dv.setUint32(12,off-cdStart,true); dv.setUint32(16,cdStart,true);
+  return new Blob([...parts,...cd,eo],{type:"application/zip"});
+}
+function download(blob,name){ const u=URL.createObjectURL(blob); const a=document.createElement("a");
+  a.href=u; a.download=name; document.body.appendChild(a); a.click(); a.remove(); setTimeout(()=>URL.revokeObjectURL(u),1500); }
+function extFor(name,type){ const m=(name||"").match(/\.([a-z0-9]+)$/i); if(m) return m[1].toLowerCase();
+  return ({'audio/mpeg':'mp3','audio/mp4':'m4a','audio/x-m4a':'m4a','audio/aac':'aac','audio/wav':'wav','audio/x-wav':'wav','audio/ogg':'ogg'})[type]||'mp3'; }
+async function publish(){
+  const files=[]; const man={version:1,layout:state.layout,overlap:state.overlap,volume:state.volume,buttons:[]};
+  let n=0;
+  for(let i=0;i<16;i++){ const b=state.buttons[i]; let ref=null; const blob=rawBlobs[i]||await getClip(i);
+    if(blob){ const path="clips/bt"+("0"+i).slice(-2)+"."+extFor(b.name,blob.type);
+      files.push({path,data:new Uint8Array(await blob.arrayBuffer())}); ref=path; n++; }
+    man.buttons.push({label:b.label,color:b.color,file:ref});
+  }
+  if(!n && !confirm("No audio clips are loaded on this device, so the zip will only contain board.json. Publish anyway?\n\nTip: Publish from the device where you uploaded the sounds.")) return;
+  files.push({path:"board.json",data:new TextEncoder().encode(JSON.stringify(man,null,2))});
+  download(makeZip(files),"soundboard-publish.zip");
+}
+
+/* ---------- Reset / hydrate ---------- */
+async function resetLocal(){
+  if(!confirm("Discard local changes and reload the published board?")) return;
+  await idb("clips","readwrite",s=>s.clear());
+  await idb("state","readwrite",s=>s.delete("board"));
+  location.reload();
+}
+async function hydrateFromPublished(){
+  if(!publishedManifest) { source="local"; return; }
+  for(let i=0;i<16;i++){ const f=publishedManifest.buttons&&publishedManifest.buttons[i]&&publishedManifest.buttons[i].file;
+    if(!f) continue; try{ const bl=await (await fetch(f+"?t="+Date.now(),{cache:"no-store"})).blob(); await putClip(i,bl); rawBlobs[i]=bl; }catch(e){} }
+  await putState(state); source="local";
+}
+
+/* ---------- Toolbar ---------- */
+const btnMode=document.getElementById("mode");
+const btnLayout=document.getElementById("layout");
+const btnOverlap=document.getElementById("overlap");
+const vol=document.getElementById("vol");
+btnMode.addEventListener("click",async()=>{
+  const edit=document.body.classList.toggle("edit");
+  btnMode.classList.toggle("on",edit); btnMode.textContent=edit?"✎ Edit":"▶ Play";
+  grid.querySelectorAll(".lbl").forEach(l=>l.readOnly=!edit);
+  if(edit && source==="published") await hydrateFromPublished();
+  refreshAllPads(); fitAll();
+});
+btnLayout.addEventListener("click",()=>{ state.layout=state.layout===12?16:12;
+  btnLayout.textContent="Grid: "+state.layout; applyLayout(); save(); });
+btnOverlap.addEventListener("click",()=>{ state.overlap=!state.overlap;
+  btnOverlap.classList.toggle("on",state.overlap); btnOverlap.textContent=state.overlap?"Overlap":"Cut-off"; save(); });
+document.getElementById("publish").addEventListener("click",publish);
+document.getElementById("reset").addEventListener("click",resetLocal);
+document.getElementById("stopAll").addEventListener("click",stopAll);
+vol.addEventListener("input",()=>{ state.volume=vol.value/100; if(master) master.gain.value=state.volume; save(); });
+
+/* ---------- Boot ---------- */
+async function loadPublished(){ try{ return await (await fetch("."+"/board.json?t="+Date.now(),{cache:"no-store"})).json(); }catch(e){ return null; } }
+(async()=>{
+  db=await openDB();
+  const draft=await getState();
+  if(draft){ state=draft; source="local"; }
+  else{ publishedManifest=await loadPublished();
+    if(publishedManifest){ state=fromManifest(publishedManifest); source="published"; }
+    else{ state=defaultState(); source="local"; } }
+  btnLayout.textContent="Grid: "+state.layout;
+  btnOverlap.classList.toggle("on",state.overlap); btnOverlap.textContent=state.overlap?"Overlap":"Cut-off";
+  vol.value=Math.round(state.volume*100);
+  initAudio(); buildGrid();
+  if(source==="local"){ for(let i=0;i<16;i++){ const blob=await getClip(i); if(blob){ try{ buffers[i]=await decode(await blob.arrayBuffer()); rawBlobs[i]=blob; }catch(e){} } } }
+  else{ for(let i=0;i<16;i++){ const f=publishedManifest.buttons&&publishedManifest.buttons[i]&&publishedManifest.buttons[i].file;
+    if(f){ try{ const bl=await (await fetch(f+"?t="+Date.now(),{cache:"no-store"})).blob(); buffers[i]=await decode(await bl.arrayBuffer()); rawBlobs[i]=bl; }catch(e){} } } }
+  refreshAllPads(); fitAll();
+})();
+document.addEventListener("touchstart",resumeAudio,{passive:true});
+document.addEventListener("click",resumeAudio,{passive:true});
+window.addEventListener("resize",fitAll);
+window.addEventListener("orientationchange",fitAll);
+</script>
+</body>
+</html>
