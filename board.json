@@ -1,0 +1,88 @@
+{
+  "version": 1,
+  "layout": 12,
+  "overlap": false,
+  "volume": 0.9,
+  "buttons": [
+    {
+      "label": "Golden Goal",
+      "color": "#e74c3c",
+      "file": "clips/bt00.mp3"
+    },
+    {
+      "label": "Whoa!",
+      "color": "#e67e22",
+      "file": "clips/bt01.wav"
+    },
+    {
+      "label": "You guys are fightin",
+      "color": "#f1c40f",
+      "file": "clips/bt02.wav"
+    },
+    {
+      "label": "",
+      "color": "#2ecc71",
+      "file": null
+    },
+    {
+      "label": "",
+      "color": "#1abc9c",
+      "file": null
+    },
+    {
+      "label": "",
+      "color": "#3498db",
+      "file": null
+    },
+    {
+      "label": "",
+      "color": "#9b59b6",
+      "file": null
+    },
+    {
+      "label": "",
+      "color": "#e84393",
+      "file": null
+    },
+    {
+      "label": "",
+      "color": "#d35400",
+      "file": null
+    },
+    {
+      "label": "",
+      "color": "#16a085",
+      "file": null
+    },
+    {
+      "label": "",
+      "color": "#2980b9",
+      "file": null
+    },
+    {
+      "label": "",
+      "color": "#8e44ad",
+      "file": null
+    },
+    {
+      "label": "",
+      "color": "#c0392b",
+      "file": null
+    },
+    {
+      "label": "",
+      "color": "#27ae60",
+      "file": null
+    },
+    {
+      "label": "",
+      "color": "#f39c12",
+      "file": null
+    },
+    {
+      "label": "",
+      "color": "#7f8c8d",
+      "file": null
+    }
+  ]
+}
